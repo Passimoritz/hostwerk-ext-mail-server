@@ -79,7 +79,8 @@ function Setup({ info, onDone, onCancel }) {
       const r = await post(`/mailservers/${info.id}/setup`, { ...f, hostname: host });
       setJob(r.job);
       const j = await waitJob(r.job);
-      setResult(j.result);
+      const a = await get(`/mailservers/${info.id}/admin-password`).catch(() => ({}));
+      setResult({ ...j.result, adminPassword: a.password || '–' });
     } catch (e) { setError(e.message); }
     setJob(null);
   };
@@ -137,6 +138,11 @@ function Setup({ info, onDone, onCancel }) {
   );
 }
 
+/** First load failed (server busy, sign-in refused …): say why instead of loading forever. */
+function LoadError({ error, retry }) {
+  return <Callout kind="err" title="The mail server does not answer"><div>{error}</div><div className="mt"><Btn className="sm" icon={RefreshCw} onClick={retry}>Try again</Btn></div></Callout>;
+}
+
 /* ------------------------------------------------------------------ mailboxes */
 function Accounts({ info, vault }) {
   const B = `/mailservers/${info.id}`;
@@ -148,9 +154,10 @@ function Accounts({ info, vault }) {
   const add = async () => {
     try { acc.setData(await post(`${B}/accounts`, f)); toast.success(t('Mailbox {name}@… created', { name: f.name })); setF(null); } catch (e) { toast.error(e); }
   };
+  if ((!acc.data && acc.error) || (!doms.data && doms.error)) return <LoadError error={acc.error || doms.error} retry={() => { acc.reload(); doms.reload(); }} />;
   if (!acc.data || !doms.data) return <Loading />;
   const domName = (id) => (doms.data.find((d) => d.id === id) || {}).name;
-  const list = acc.data.filter((a) => !q || a.email.includes(q.toLowerCase()));
+  const list = acc.data.filter((a) => !q || a.email.includes(q.toLowerCase()) || showDomain(a.email).includes(q.toLowerCase()));
   return (
     <div className="card">
       <div className="card-head"><Users size={16} /><h3>Mailboxes</h3><span className="badge">{acc.data.length}</span>
@@ -224,10 +231,11 @@ function Domains({ info }) {
   const doms = useApi(`${B}/domains`);
   const [check, setCheck] = useState({});
   const [busy, setBusy] = useState(null);
+  if (!doms.data && doms.error) return <LoadError error={doms.error} retry={() => doms.reload()} />;
   if (!doms.data) return <Loading />;
   const runCheck = async (d) => {
     setBusy(d.id);
-    try { const r = await get(`${B}/domains/${encodeURIComponent(d.id)}/dns-check`); setCheck({ ...check, [d.id]: Object.fromEntries(r.map((x) => [`${x.type}|${x.name}|${x.value}`, x.ok])) }); } catch (e) { toast.error(e); }
+    try { const r = await get(`${B}/domains/${encodeURIComponent(d.id)}/dns-check`); setCheck({ ...check, [d.id]: Object.fromEntries(r.map((x) => [`${x.type}|${x.name}|${x.value}`, x.ok])) }); const n = r.filter((x) => x.ok === null).length; if (n) toast.error(t('{n} records could not be checked – the DNS did not answer', { n })); } catch (e) { toast.error(e); }
     setBusy(null);
   };
   return (
@@ -255,7 +263,7 @@ function Domains({ info }) {
                   const ok = c ? c[`${r.type}|${r.name}|${r.value}`] : null;
                   return (
                     <tr key={r.type + r.name + r.value}>
-                      <td>{ok == null ? null : ok ? <CheckCircle2 size={15} className="c-ok" aria-label="found" /> : <XCircle size={15} className={r.required ? 'c-err' : 'muted'} aria-label="missing" />}</td>
+                      <td>{!c ? null : ok == null ? <span className="muted" title={t('no answer from the DNS')}>?</span> : ok ? <CheckCircle2 size={15} className="c-ok" aria-label="found" /> : <XCircle size={15} className={r.required ? 'c-err' : 'muted'} aria-label="missing" />}</td>
                       <td className="small">{r.purpose}{r.required && <span className="badge mail-gap">Required</span>}</td>
                       <td className="mono small">{r.type}</td>
                       <td className="mono small ellipsis" style={{ maxWidth: 'min(220px, 16vw)' }} title={r.name}>{r.name}</td>
@@ -510,6 +518,7 @@ export default function MailServer({ id, base = '/mail/server' }) {
   const [importing, setImporting] = useState(false);
   useNew('mailserver', () => setAdding(true));
   const go = (x) => { location.hash = x ? `${base}/${encodeURIComponent(x)}` : base; };
+  if (!st.data && st.error) return <LoadError error={st.error} retry={() => st.reload()} />;
   if (!st.data) return <Loading />;
   const { instances, engines } = st.data;
   const reload = () => st.reload({ silent: true });

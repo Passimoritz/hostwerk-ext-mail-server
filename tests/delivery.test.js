@@ -37,6 +37,8 @@ test('reverse DNS: PTR must name the mail host and the host must point back', as
   assert.deepStrictEqual(await D.reverseDns('203.0.113.5', 'mail.example.com', { dns }), { ok: true, ptr: ['mail.example.com'], matches: true, forward: true });
   const wrong = await D.reverseDns('203.0.113.5', 'mail.other.org', { dns });
   assert.strictEqual(wrong.ok, false); assert.strictEqual(wrong.matches, false);
+  const two = fakeDns({ 'mail.example.com': ['203.0.113.5'], 'ptr:203.0.113.5': ['host5.provider.net.', 'mail.example.com.'] });
+  assert.strictEqual((await D.reverseDns('203.0.113.5', 'mail.example.com', { dns: two })).ok, true, 'several PTR entries: the mail host counts');
   const none = await D.reverseDns('198.51.100.1', 'mail.example.com', { dns });
   assert.deepStrictEqual([none.ok, none.ptr], [false, []]);
   assert.strictEqual((await D.reverseDns(null, 'x', { dns })).error, 'no-address');

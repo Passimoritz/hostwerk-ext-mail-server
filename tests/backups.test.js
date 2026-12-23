@@ -103,7 +103,21 @@ test('restore: a broken package leaves the old data in place', async () => {
   fs.mkdirSync(m.bk.dir(i.id), { recursive: true });
   fs.writeFileSync(path.join(m.bk.dir(i.id), 'mailserver-broken.zip'), 'not json');
   await assert.rejects(m.bk.source.restore('mailserver~mailserver-broken.zip').promise);
+  assert.strictEqual(i.proc.isRunning(), true, 'the server that ran before runs again');
+  assert.deepStrictEqual(m.calls.filter((c) => /^st/.test(c)), ['stop:mailserver', 'start:mailserver'], 'one stop, one start');
   assert.strictEqual(fs.readFileSync(path.join(i.dataDir(), 'data', 'mails.db'), 'utf8'), 'inbox v1');
+});
+
+test('back up now: a server that does not come up again is reported, the backup stays', async () => {
+  const m = machine('e', 'k1');
+  const i = m.setUp();
+  i.start = async () => { throw new Error('port 25 taken'); };
+  await assert.rejects(m.bk.backupNow(i.id).promise, /did not start again: port 25 taken/);
+  assert.strictEqual(m.bk.list(i.id).length, 1);
+  const lines = [];
+  i.proc.isRunning = () => true; i.stop = async () => {};
+  await m.bk.source.offsite({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-off-')), job: { log: (l) => lines.push(l) } });
+  assert.match(lines.join(), /port 25 taken/);
 });
 
 test('off-site: one package per set-up server', async () => {

@@ -53,18 +53,20 @@ function mailBackups(svc, deps) {
   const metaOf = (inst, c) => ({ hostwerkMailserver: 1, at: Date.now(), dataDir: inst.dataDir(), logDir: inst.logDir(), cfg: { engine: c.engine, name: c.name, domain: c.domain || null, hostname: c.hostname || null, public: !!c.public, autostart: !!c.autostart, ports: c.ports || null, jamesDomains: c.jamesDomains || [], admin: c.admin || null } });
 
   /** Datenordner packen – ein laufender Server wird dafür kurz gestoppt und danach wieder gestartet. */
-  async function pack(inst, dest, job) {
+  async function pack(inst, dest, job, { restart = true, onStartError = null } = {}) {
     if (!inst.cfg.configured) throw err(409, 'The mail server is not set up yet.');
     const was = inst.proc.isRunning();
     if (was) { if (job) job.progress(10, T('Stopping {name} briefly …', { name: inst.cfg.name })); await inst.stop(); }
+    let packed = false;
     try {
       fs.mkdirSync(inst.dataDir(), { recursive: true });
       fs.writeFileSync(path.join(inst.dataDir(), META), JSON.stringify(metaOf(inst, inst.cfg), null, 1));
       if (job) job.progress(30, T('Packing the mailboxes …'));
       await deps.zipDir(inst.dataDir(), dest);
+      packed = true;
       return dest;
     } finally {
-      if (was) { if (job) job.progress(85, T('Starting {name} again …', { name: inst.cfg.name })); await inst.start().catch(() => {}); }
+      if (was && (restart || !packed)) { if (job) job.progress(85, T('Starting {name} again …', { name: inst.cfg.name })); await inst.start().catch((e) => { if (onStartError) onStartError(e); }); }
     }
   }
 
@@ -75,8 +77,10 @@ function mailBackups(svc, deps) {
     if (!inst.cfg.configured) throw Object.assign(new Error(T('Set up the mail server first – then it can be backed up.')), { status: 400 });
     return deps.runJob(T('Back up mail server “{name}”', { name: inst.cfg.name }), async (job) => {
       fs.mkdirSync(dirOf(id), { recursive: true });
-      const dest = await pack(inst, path.join(dirOf(id), `${id}-${stamp()}.zip`), job);
+      let down = null;
+      const dest = await pack(inst, path.join(dirOf(id), `${id}-${stamp()}.zip`), job, { onStartError: (e) => { down = e; } });
       for (const old of files(id).slice(KEEP)) fs.rmSync(path.join(dirOf(id), old.file), { force: true });
+      if (down) throw err(500, 'The backup is saved, but the mail server did not start again: {err}', { err: down.message });
       return { ok: true, file: path.basename(dest), text: T('Backup saved: {file}', { file: path.basename(dest) }) };
     }, { key: `mailserver-backup-${id}` });
   }
@@ -89,9 +93,10 @@ function mailBackups(svc, deps) {
       const was = inst.proc.isRunning();
       if (inst.cfg.configured) {
         job.progress(5, T('Backing up the current state first …'));
-        await pack(inst, path.join(dirOf(id), `${id}-${stamp()}-before-restore.zip`), null);
+        await pack(inst, path.join(dirOf(id), `${id}-${stamp()}-before-restore.zip`), null, { restart: false });
       }
       if (inst.proc.isRunning()) await inst.stop();
+      const before = { ...inst.cfg };
       const data = inst.dataDir();
       const old = `${data}.restore-old`;
       fs.rmSync(old, { recursive: true, force: true });
@@ -105,6 +110,8 @@ function mailBackups(svc, deps) {
       } catch (e) {
         fs.rmSync(data, { recursive: true, force: true });
         if (fs.existsSync(old)) fs.renameSync(old, data);
+        Object.assign(inst.cfg, before); // setup and data belong together (ports, admin access)
+        if (was) await inst.start().catch((x) => job.log(x.message)); // it ran before – a broken backup must not leave it stopped
         throw e;
       }
       fs.rmSync(old, { recursive: true, force: true });
@@ -206,7 +213,7 @@ function mailBackups(svc, deps) {
     async offsite({ dir, job }) {
       const out = [];
       for (const inst of svc.configured()) {
-        try { out.push(await pack(inst, path.join(dir, `mail-${inst.id}.zip`), null)); } catch (e) { if (job && job.log) job.log(`${inst.cfg.name}: ${e.message}`); }
+        try { out.push(await pack(inst, path.join(dir, `mail-${inst.id}.zip`), null, { onStartError: (e) => { if (job && job.log) job.log(T('{name} did not start again: {err}', { name: inst.cfg.name, err: e.message })); } })); } catch (e) { if (job && job.log) job.log(`${inst.cfg.name}: ${e.message}`); }
       }
       return out;
     },

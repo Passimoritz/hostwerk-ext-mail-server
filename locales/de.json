@@ -347,5 +347,10 @@
   "Copy all values (name, type, value)": "Alle Werte kopieren (Name, Typ, Wert)",
   "Also delete its logs and backups": "Auch seine Protokolle und Sicherungen löschen",
   "Choose a mailbox …": "Postfach wählen …",
-  "Other address …": "Andere Adresse …"
+  "Other address …": "Andere Adresse …",
+  "The backup is saved, but the mail server did not start again: {err}": "Die Sicherung ist gespeichert, aber der Mailserver ist nicht wieder gestartet: {err}",
+  "{name} did not start again: {err}": "{name} ist nicht wieder gestartet: {err}",
+  "The mail server does not answer": "Der Mailserver antwortet nicht",
+  "{n} records could not be checked – the DNS did not answer": "{n} Einträge ließen sich nicht prüfen – das DNS hat nicht geantwortet",
+  "no answer from the DNS": "keine Antwort vom DNS"
 }

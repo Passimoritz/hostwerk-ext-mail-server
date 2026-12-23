@@ -139,6 +139,7 @@ const stalwart = {
     const { spawn } = require('child_process');
     const p = spawn(exe, ['-c', path.join(tmp, 'config.json')], { cwd: tmp, env: { ...process.env, STALWART_RECOVERY_ADMIN: `admin:${pw}`, STALWART_RECOVERY_MODE_PORT: String(port), STALWART_HOSTNAME: 'mail.probe.test' }, windowsHide: true });
     let out = '';
+    p.on('error', (e) => { out = (out + e.message).slice(-4000); }); // e.g. removed by the virus scanner – without a listener it would end Hostwerk
     p.stdout.on('data', (d) => { out = (out + d).slice(-4000); });
     p.stderr.on('data', (d) => { out = (out + d).slice(-4000); });
     try {
@@ -194,6 +195,7 @@ const stalwart = {
     const p = spawn(m.exe, ['-c', this.configFile(inst)], { cwd: inst.dataDir(), env: { ...process.env, ...env }, windowsHide: true });
     p.out = '';
     const add = (d) => { p.out += String(d).replace(/\x1b\[[0-9;]*m/g, ''); if (p.out.length > 20000) p.out = p.out.slice(-15000); };
+    p.on('error', (e) => add(e.message)); // see probeSetup
     p.stdout.on('data', add);
     p.stderr.on('data', add);
     return p;
@@ -669,6 +671,8 @@ function patchSource(svc) {
           if (svc.ctx.keeper) svc.ctx.keeper.setGood('stalwart', u.latest, T('Mail server (Stalwart)'));
         },
         discard: async () => {
+          // Servers already moved to the new version hold its program file (Windows: EPERM) – stop them before the folder goes
+          for (const i of st.restarted) await i.stop().catch(() => {});
           if (!st.had) fs.rmSync(dir, { recursive: true, force: true });
           const k = svc.ctx.keeper;
           if (k) { const e = k.entry('stalwart', T('Mail server (Stalwart)')); if (!e.bad.includes(u.latest)) e.bad = [...e.bad, u.latest].slice(-10); k.save(); }
@@ -784,9 +788,17 @@ class MailServerService {
     for (const c of this.list()) if (c.id !== exceptId && c.ports) out.push(...Object.values(c.ports));
     return out;
   }
-  async allocPorts(id, defs, isPublic, job) {
+  allocPorts(id, defs, isPublic, job) {
+    // One after the other, and remembered until the setup is saved: two setups at the same time would get the same ports
+    const run = (this.allocating || Promise.resolve()).then(() => this.pickPorts(id, defs, isPublic, job));
+    this.allocating = run.catch(() => {});
+    return run;
+  }
+  async pickPorts(id, defs, isPublic, job) {
     const ports = {};
-    const used = this.reserved(id);
+    this.allocated = this.allocated || new Map();
+    this.allocated.delete(id);
+    const used = [...this.reserved(id), ...[...this.allocated.values()].flat()];
     for (const [k, d] of Object.entries(defs)) {
       let want = isPublic && !d.local ? d.std : d.alt;
       if (used.includes(want) || !(await isPortFree(want))) {
@@ -797,6 +809,7 @@ class MailServerService {
       ports[k] = want;
       used.push(want);
     }
+    this.allocated.set(id, Object.values(ports));
     return ports;
   }
 
@@ -817,13 +830,17 @@ class MailServerService {
       fs.rmSync(inst.dataDir(), { recursive: true, force: true });
       fs.mkdirSync(inst.dataDir(), { recursive: true });
       Object.assign(inst.cfg, { configured: false, ports: null, jamesDomains: [] });
-      const r = await inst.impl.setup(inst, { domain, hostname, isPublic: !!isPublic, letsEncrypt: !!letsEncrypt }, job);
-      Object.assign(inst.cfg, { domain, hostname, public: !!isPublic, ports: r.ports, admin: r.admin, configured: true });
+      let r;
+      try {
+        r = await inst.impl.setup(inst, { domain, hostname, isPublic: !!isPublic, letsEncrypt: !!letsEncrypt }, job);
+        Object.assign(inst.cfg, { domain, hostname, public: !!isPublic, ports: r.ports, admin: r.admin, configured: true });
+      } finally { if (this.allocated) this.allocated.delete(id); }
       this.ctx.settings.save();
       job.progress(80, T('Starting the mail server …'));
       await inst.start();
       if (r.after) { job.progress(90, T('Setting up domain and DKIM …')); await r.after(); }
-      return { domain, hostname, ports: r.ports, admin: r.admin.user, adminPassword: secrets.open(r.admin.secret) };
+      // Without the admin password: job results go to every open window and stay in the job list – the page asks /admin-password
+      return { domain, hostname, ports: r.ports, admin: r.admin.user };
     }, { key: `mailserver-setup-${id}`, resume: { kind: 'mail-setup', params: { id, domain, hostname, public: isPublic, letsEncrypt } } });
   }
   install(engine) {
@@ -851,12 +868,14 @@ class MailServerService {
     if (!NAME_RE.test(name)) throw new Error(T('Invalid name before the @ (allowed: a–z, 0–9, . _ + -).'));
     pwCheck(password);
     // Unknown domain (or none) would end in "name@undefined" or an English error of the mail server
-    if (!(await this.domains(id)).some((d) => d.id === domainId)) throw Object.assign(new Error(T('Choose a domain of this mail server.')), { status: 400 });
+    const dom = (await this.domains(id)).find((d) => d.id === domainId);
+    if (!dom) throw Object.assign(new Error(T('Choose a domain of this mail server.')), { status: 400 });
     // Vault wanted but not there: say so before the mailbox exists (otherwise it is created and the request still fails)
     if (vault) vaultOf(this.ctx);
     await i.impl.addAccount(i, { name, domainId, password, description });
     const list = await this.accounts(id);
-    if (vault) { const a = list.find((x) => String(x.email || '').startsWith(`${name}@`)); if (a) await this.toVault(i, a.email, password); }
+    // The whole address: info@ can exist on several domains
+    if (vault) { const a = list.find((x) => String(x.email || '').toLowerCase() === `${name}@${dom.name}`.toLowerCase()); if (a) await this.toVault(i, a.email, password); }
     return list;
   }
   async setPassword(id, accId, password, { vault = false } = {}) {
@@ -890,20 +909,20 @@ class MailServerService {
   async checkDns(id, domainId) {
     const d = (await this.domains(id)).find((x) => x.id === domainId);
     if (!d) throw Object.assign(new Error(T('Domain not found')), { status: 404 });
-    const out = [];
-    for (const rec of d.records) {
+    return Promise.all(d.records.map(async (rec) => {
       let found = [];
+      let ok = null; // null = the DNS gave no answer (offline, time-out) – not the same as "missing"
       try {
         if (rec.type === 'TXT') found = (await dns.resolveTxt(rec.name)).map((x) => x.join(''));
         else if (rec.type === 'MX') found = (await dns.resolveMx(rec.name)).map((x) => `${x.priority} ${x.exchange}.`);
         else if (rec.type === 'CNAME') found = (await dns.resolveCname(rec.name)).map((x) => x + '.');
         else if (rec.type === 'SRV') found = (await dns.resolveSrv(rec.name)).map((x) => `${x.priority} ${x.weight} ${x.port} ${x.name}.`);
-      } catch { found = []; }
+        ok = false;
+      } catch (e) { if (['ENOTFOUND', 'ENODATA'].includes(e.code)) ok = false; }
       const norm = (v) => String(v).replace(/\s+/g, ' ').replace(/"/g, '').trim().toLowerCase();
-      const ok = found.some((f) => norm(f) === norm(rec.value) || (rec.type === 'TXT' && norm(f).replace(/ /g, '') === norm(rec.value).replace(/ /g, '')));
-      out.push({ ...rec, ok, found });
-    }
-    return out;
+      if (found.some((f) => norm(f) === norm(rec.value) || (rec.type === 'TXT' && norm(f).replace(/ /g, '') === norm(rec.value).replace(/ /g, '')))) ok = true;
+      return { ...rec, ok, found };
+    }));
   }
 
   /** Test mail through the sending port (STARTTLS + sign-in) to a mailbox. */

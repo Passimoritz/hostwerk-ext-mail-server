@@ -51,7 +51,8 @@ async function reverseDns(ip, hostname, { dns = dnsDefault } = {}) {
   const want = String(hostname || '').replace(/\.$/, '').toLowerCase();
   const matches = ptr.includes(want);
   let forward = false;
-  if (ptr.length) { try { forward = (await dns.resolve4(ptr[0])).includes(ip); } catch { forward = false; } }
+  // Several PTR entries: the one that matters is the mail host name
+  if (ptr.length) { try { forward = (await dns.resolve4(matches ? want : ptr[0])).includes(ip); } catch { forward = false; } }
   return { ok: matches && forward, ptr, matches, forward };
 }
 
