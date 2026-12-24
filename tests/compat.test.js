@@ -13,6 +13,7 @@ const { stalwart, james } = IMPL;
 test('stalwart: an unknown property name is recognised, other refusals are not', () => {
   assert.equal(stalwart.unknownKey({ notCreated: { a: { type: 'invalidPatch', description: 'Invalid key for object', properties: [''] } } }), true);
   assert.equal(stalwart.unknownKey({ notCreated: { a: { type: 'invalidProperties', description: 'Invalid server hostname' } } }), false);
+  assert.equal(stalwart.unknownKey({ notCreated: { a: { type: 'invalidProperties', description: 'Invalid property', properties: ['implicitTls'] } } }), true);
   assert.equal(stalwart.unknownKey({ created: { a: { id: 'x' } } }), false);
 });
 
@@ -29,6 +30,11 @@ test('stalwart: bootstrap tries "defaultHostname" (1.x) first and falls back to 
     const body = await stalwart.bootstrap('http://x', 'Basic y', { hostname: 'mail.a.test', defaultDomain: 'a.test' });
     assert.deepEqual(sent, ['defaultHostname', 'serverHostname']);
     assert.equal(body.updated.singleton.secret, 's');
+    // 0.16.27 names the reason: still an unknown property
+    sent.length = 0;
+    stalwart.jmap = async (base, auth, calls) => { sent.push(Object.keys(calls[0][1].update.singleton)[0]); return [['x', { notUpdated: { singleton: { type: 'invalidPatch', description: 'Invalid property', properties: [sent[sent.length - 1]] } } }, '0']]; };
+    await stalwart.bootstrap('http://x', 'Basic y', { hostname: 'mail.a.test', defaultDomain: 'a.test' });
+    assert.deepEqual(sent, ['defaultHostname', 'serverHostname']);
     // A real validation error (with description) is not retried under the other name
     sent.length = 0;
     stalwart.jmap = async (base, auth, calls) => { sent.push(Object.keys(calls[0][1].update.singleton)[0]); return [['x', { notUpdated: { singleton: { type: 'invalidProperties', description: 'Invalid server hostname', properties: ['defaultHostname'] } } }, '0']]; };

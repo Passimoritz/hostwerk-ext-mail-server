@@ -222,14 +222,14 @@ const stalwart = {
   basic: (user, pass) => 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64'),
   /**
    * x:Bootstrap/set. Stalwart 1.0 renamed "serverHostname" to "defaultHostname" – an unknown property is refused as
-   * invalidProperties without a description, then the other spelling is tried (0.16 builds know only the old one).
+   * invalidProperties or "Invalid property", then the other spelling is tried (0.16 builds know only the old one).
    */
   async bootstrap(base, auth, { hostname, ...rest }) {
     let body;
     for (const key of ['defaultHostname', 'serverHostname']) {
       body = (await this.jmap(base, auth, [['x:Bootstrap/set', { update: { singleton: { [key]: hostname, ...rest } } }, '0']]))[0][1];
       const e = body.notUpdated && body.notUpdated.singleton;
-      if (!(e && e.type === 'invalidProperties' && !e.description && (e.properties || []).includes(key))) break;
+      if (!(e && (e.properties || []).includes(key) && (e.description ? /^Invalid (property|key)$/i.test(e.description.trim()) : e.type === 'invalidProperties'))) break;
     }
     return body;
   },
@@ -263,7 +263,7 @@ const stalwart = {
   /** Refused because of an unknown property name (other Stalwart version) – the caller then tries the other spelling. */
   unknownKey(body) {
     const e = body.notCreated && Object.values(body.notCreated)[0];
-    return !!(e && e.type === 'invalidPatch' && /Invalid key/i.test(e.description || ''));
+    return !!(e && /^Invalid (key|property)\b/i.test(e.description || ''));
   },
   setError(body) {
     for (const k of ['notCreated', 'notUpdated', 'notDestroyed']) {
@@ -306,7 +306,7 @@ const stalwart = {
     p = this.runTemp(inst, { ...env, STALWART_RECOVERY_MODE: '1' });
     try {
       await waitForPort(recoveryPort, { timeout: 30000, isAlive: () => p.exitCode == null });
-      // Stalwart 1.0 renamed "tlsImplicit" to "implicitTls" – an unknown key is refused as invalidPatch, then the old one
+      // Stalwart 1.0 renamed "tlsImplicit" to "implicitTls" – an unknown key is refused (unknownKey), then the old one
       let r;
       for (const tlsKey of ['implicitTls', 'tlsImplicit']) {
         const create = {};
