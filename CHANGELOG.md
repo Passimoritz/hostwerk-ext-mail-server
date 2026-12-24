@@ -1,3 +1,11 @@
+## 1.4.1
+
+- A new Stalwart server can be set up again: it stopped with “Invalid property” on current versions. / Ein neuer Stalwart-Server lässt sich wieder einrichten: Bei aktuellen Versionen brach es mit „Invalid property“ ab.
+- Safer: the admin password no longer appears in the job list. / Sicherer: Das Admin-Passwort steht nicht mehr in der Aufgabenliste.
+- Backups: a message appears if the server does not start again afterwards; a failed restore puts settings and server back as they were. / Sicherungen: Startet der Server danach nicht wieder, erscheint eine Meldung; scheitert das Zurückspielen, gelten wieder die alten Einstellungen und der Server läuft weiter.
+- Two servers set up at the same time no longer get the same ports; with several domains the right mailbox goes into the vault. / Zwei gleichzeitig eingerichtete Server bekommen nicht mehr dieselben Ports; bei mehreren Domains landet das richtige Postfach im Tresor.
+- DNS check: “no answer” is no longer shown as “missing”, and it is faster. Pages that cannot load say why instead of loading forever. / DNS-Prüfung: „keine Antwort“ gilt nicht mehr als „fehlt“, und sie ist schneller. Lädt eine Seite nicht, steht dort der Grund statt endlosem Laden.
+
 ## 1.4.0
 
 - Works with current Stalwart versions (1.x) again; if Smart App Control blocks the newest build, the next older one is tried; receiving on another port than 25 no longer asks outside senders to sign in. / Läuft wieder mit aktuellen Stalwart-Versionen (1.x); blockiert Smart App Control die neueste Fassung, wird die nächstältere versucht; Empfang auf einem anderen Port als 25 verlangt von Absendern draußen keine Anmeldung mehr.
